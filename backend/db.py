@@ -46,6 +46,9 @@ class HeimdallDB:
                     group_name TEXT NOT NULL DEFAULT '',
                     title TEXT NOT NULL,
                     summary TEXT NOT NULL,
+                    deadline TEXT NOT NULL DEFAULT '',
+                    action_needed TEXT NOT NULL DEFAULT '',
+                    msg_count INTEGER NOT NULL DEFAULT 1,
                     dedup_key TEXT,
                     created_at TEXT NOT NULL
                 );
@@ -88,6 +91,15 @@ class HeimdallDB:
                 """
             )
 
+            # Idempotent schema upgrade for existing local DBs
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(items)").fetchall()}
+            if "deadline" not in cols:
+                conn.execute("ALTER TABLE items ADD COLUMN deadline TEXT NOT NULL DEFAULT ''")
+            if "action_needed" not in cols:
+                conn.execute("ALTER TABLE items ADD COLUMN action_needed TEXT NOT NULL DEFAULT ''")
+            if "msg_count" not in cols:
+                conn.execute("ALTER TABLE items ADD COLUMN msg_count INTEGER NOT NULL DEFAULT 1")
+
     def add_item(
         self,
         *,
@@ -97,6 +109,9 @@ class HeimdallDB:
         summary: str,
         sender: str = "",
         group_name: str = "",
+        deadline: str = "",
+        action_needed: str = "",
+        msg_count: int = 1,
         dedup_key: str | None = None,
         day: str | None = None,
     ) -> dict[str, Any]:
@@ -116,10 +131,10 @@ class HeimdallDB:
 
             conn.execute(
                 """
-                INSERT INTO items (id, day, source, category, sender, group_name, title, summary, dedup_key, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO items (id, day, source, category, sender, group_name, title, summary, deadline, action_needed, msg_count, dedup_key, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (item_id, today, source, cat, sender, group_name, title, summary, dedup_key, now_iso),
+                (item_id, today, source, cat, sender, group_name, title, summary, deadline, action_needed, msg_count, dedup_key, now_iso),
             )
             row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
             return dict(row)

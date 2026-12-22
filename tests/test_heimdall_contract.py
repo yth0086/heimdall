@@ -112,9 +112,14 @@ class TestFastAPIContract(unittest.TestCase):
             app = create_app(cfg)
             client = TestClient(app)
 
+            # WeChat is intentionally disabled
+            wx = client.post("/api/ingest", json={"text": "测试微信消息", "source": "wechat"})
+            self.assertTrue(wx.json().get("ignored"))
+
+            # QQ upload succeeds and serves attachment
             r = client.post(
                 "/api/ingest/upload",
-                data={"text": "紧急：请回复确认大创经费表格", "source": "wechat", "sender": "项目群"},
+                data={"text": "明天下午 15:00 前请回复确认大创经费表格", "source": "qq", "sender": "项目群"},
                 files={"file": ("budget.csv", b"item,cost\nOpenMV,450\n", "text/csv")},
             )
             self.assertEqual(r.status_code, 200)

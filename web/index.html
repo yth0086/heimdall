@@ -131,11 +131,11 @@
       background: var(--surface);
     }
     .card {
-      padding: 16px 18px;
+      padding: 20px 20px;
       border-bottom: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 10px;
     }
     .card-meta {
       display: flex;
@@ -145,6 +145,16 @@
       font-size: 11px;
       color: var(--ink-3);
       gap: 8px;
+      flex-wrap: wrap;
+    }
+    .deadline-pill {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--inv-bg);
+      color: var(--inv-ink);
+      font-weight: 500;
     }
     .tag {
       border: 1px solid var(--border-strong);
@@ -155,16 +165,37 @@
       font-size: 10px;
     }
     .card-title {
-      font-size: 15px;
+      font-size: 16.5px;
       font-weight: 600;
-      line-height: 1.4;
+      line-height: 1.45;
       color: var(--ink-1);
+      letter-spacing: -0.01em;
     }
     .card-body {
-      font-size: 13.5px;
-      line-height: 1.6;
+      font-size: 14px;
+      line-height: 1.72;
       color: var(--ink-2);
       white-space: pre-wrap;
+    }
+    .action-box {
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--ink-1);
+      padding: 8px 12px;
+      border-left: 2px solid var(--ink-1);
+      background: var(--surface);
+    }
+    .att-gate {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      background: var(--surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: 8px;
+      font-size: 12.5px;
+      color: var(--ink-2);
     }
     .att-list {
       display: flex;
@@ -357,6 +388,14 @@
       }
     }
 
+    function toggleAttGroup(itemId) {
+      const box = $(`att-box-${itemId}`);
+      const gate = $(`att-gate-${itemId}`);
+      if (!box || !gate) return;
+      const open = box.classList.toggle("hidden");
+      gate.querySelector("button").textContent = open ? "展开查看附件" : "收起附件";
+    }
+
     async function renderFeed() {
       const res = await fetch("/api/feed", { cache: "no-store" });
       const data = await res.json();
@@ -365,37 +404,56 @@
       const items = data.items || [];
 
       if (!items.length) {
-        root.innerHTML = `<div class="section-bar"><span>EPHEMERAL · 阅后即焚</span><span>23:59 自动清空</span></div><div class="empty">今日暂无待处理事务</div>`;
+        root.innerHTML = `<div class="section-bar"><span>QQ 事件简报 · 仅展示当日</span><span>23:59 自动清空</span></div><div class="empty">今日暂无需要你关注的 QQ 事件</div>`;
         return;
       }
 
       const groups = [
-        ["high_priority", "高优先级待办"],
-        ["tech_learning", "技术 / 学习待解决"],
-        ["archived", "已静默归档"],
+        ["high_priority", "需要处理"],
+        ["tech_learning", "学习 / 技术资料"],
+        ["archived", "仅知悉"],
       ];
-      let html = `<div class="section-bar"><span>EPHEMERAL · 仅展示当日</span><span>23:59 物理清理</span></div>`;
+      let html = `<div class="section-bar"><span>QQ 事件简报 · 按事件整合</span><span>23:59 物理清理</span></div>`;
       for (const [key, label] of groups) {
         const list = items.filter((i) => i.category === key);
         if (!list.length) continue;
-        html += `<div class="section-bar"><span>${label}</span><span>${list.length}</span></div>`;
+        html += `<div class="section-bar"><span>${label}</span><span>${list.length} 件</span></div>`;
         for (const item of list) {
-          const who = [item.group_name, item.sender].filter(Boolean).join(" · ");
-          const atts = (item.attachments || []).map((a) => `
+          const who = item.group_name || item.sender || "QQ";
+          const msgNote = item.msg_count > 1 ? ` · 整合 ${item.msg_count} 条消息` : "";
+          const deadlineHtml = item.deadline ? `<span class="deadline-pill">截止 ${esc(item.deadline)}</span>` : "";
+          const actionHtml = item.action_needed ? `<div class="action-box">待办：${esc(item.action_needed)}</div>` : "";
+          const attsList = item.attachments || [];
+          const attItemsHtml = attsList.map((a) => `
             <div class="att-row">
               <div class="att-name">${esc(a.filename)} · ${fmtSize(a.size_bytes)}</div>
               <button class="btn-primary" onclick="saveAttachment('${esc(a.id)}','${esc(a.filename)}','${esc(a.download_url)}')">保存至文件</button>
             </div>
           `).join("");
+
+          let attSection = "";
+          if (attsList.length > 2) {
+            attSection = `
+              <div class="att-gate" id="att-gate-${esc(item.id)}">
+                <span>本事件附带 ${attsList.length} 个文件（较多），是否展开查看？</span>
+                <button class="btn-outline" onclick="toggleAttGroup('${esc(item.id)}')">展开查看附件</button>
+              </div>
+              <div class="att-list hidden" id="att-box-${esc(item.id)}">${attItemsHtml}</div>
+            `;
+          } else if (attsList.length > 0) {
+            attSection = `<div class="att-list">${attItemsHtml}</div>`;
+          }
+
           html += `
             <article class="card">
               <div class="card-meta">
-                <span><span class="tag">${esc(item.source)}</span> ${esc(who)}</span>
-                <span>${esc((item.created_at || "").slice(11, 16))}</span>
+                <span><span class="tag">${esc(item.source)}</span> ${esc(who)}${esc(msgNote)}</span>
+                <span>${deadlineHtml} ${esc((item.created_at || "").slice(11, 16))}</span>
               </div>
               <div class="card-title">${esc(item.title)}</div>
               <div class="card-body">${esc(item.summary)}</div>
-              ${atts ? `<div class="att-list">${atts}</div>` : ""}
+              ${actionHtml}
+              ${attSection}
             </article>
           `;
         }
@@ -498,8 +556,8 @@
         </section>
 
         <section class="card">
-          <div class="card-meta"><span>WECHAT & QQ LISTENERS</span><span>${nc.permission_ok ? "ACTIVE" : "NEED PERMISSION"}</span></div>
-          <div class="mono-sub">macOS 通知中心（微信/QQ）：${nc.permission_ok ? "已静默监听中" : esc(nc.hint)}</div>
+          <div class="card-meta"><span>QQ LISTENER（微信已关闭）</span><span>${nc.permission_ok ? "ACTIVE" : "NEED PERMISSION"}</span></div>
+          <div class="mono-sub">macOS 通知中心（仅 QQ）：${nc.permission_ok ? "已静默监听并按事件整合" : esc(nc.hint)}</div>
           <div class="mono-sub">QQ OneBot Webhook：POST /api/connectors/onebot</div>
         </section>
       `;

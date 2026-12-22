@@ -6,6 +6,7 @@ import asyncio
 import json
 import mimetypes
 import subprocess
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime
@@ -24,7 +25,7 @@ from backend.connectors.macos_listener import LocalAttachmentsWatcher, MacOSNoti
 from backend.connectors.qq_onebot import download_onebot_media, parse_onebot_event, send_onebot_reply
 from backend.db import HeimdallDB
 from backend.gatekeeper import GatekeeperMonitor
-from backend.qwen_digest import get_ollama_memory_status, triage_with_qwen
+from backend.qwen_digest import get_ollama_memory_status, synthesize_event_with_qwen
 
 WEB_DIR = PROJECT_ROOT / "web"
 
@@ -106,6 +107,93 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     att_watcher = LocalAttachmentsWatcher(cfg.inbox_drop_dir, cfg.attachments_dir)
 
     last_purge_day = {"value": date.today().isoformat()}
+    # Event-centric batching buffer: groups burst messages from the same QQ chat/group before Qwen synthesis
+    # Key: (source, chat_key) -> {"messages": [...], "attachments": [...], "last_ts": float, "group_name": str, "sender": str}
+    event_buffers: dict[tuple[str, str], dict[str, Any]] = {}
+    BATCH_QUIET_SECONDS = 20.0
+    BATCH_MAX_MESSAGES = 12
+
+    async def flush_event_group(key: tuple[str, str]) -> dict[str, Any] | None:
+        buf = event_buffers.pop(key, None)
+        if not buf:
+            return None
+        source, _ = key
+        if source == "wechat":
+            return None
+        msgs = buf["messages"]
+        atts = buf["attachments"]
+        group_name = buf["group_name"]
+        sender = buf["sender"]
+
+        synthesized = await synthesize_event_with_qwen(
+            msgs,
+            ollama_base_url=cfg.ollama_base_url,
+            model=cfg.ollama_model,
+            group_name=group_name or sender,
+            attachments=atts,
+        )
+        if synthesized.get("ignore"):
+            return {"ignored": True, "msg_count": len(msgs)}
+
+        item = db.add_item(
+            source=source,
+            category=synthesized["category"],
+            title=synthesized["title"],
+            summary=synthesized["summary"],
+            sender=sender,
+            group_name=group_name,
+            deadline=synthesized.get("deadline", ""),
+            action_needed=synthesized.get("action_needed", ""),
+            msg_count=len(msgs),
+        )
+        saved_atts = []
+        for att in atts:
+            saved_atts.append(
+                db.add_attachment(
+                    item_id=item["id"],
+                    filename=att["filename"],
+                    stored_path=att["stored_path"],
+                    mime_type=att.get("mime_type", "application/octet-stream"),
+                )
+            )
+        _rebuild_digest_md()
+        return {"item": item, "attachments": saved_atts}
+
+    def enqueue_message(
+        *,
+        text: str,
+        source: str,
+        sender: str = "",
+        group_name: str = "",
+        attachments: list[dict[str, Any]] | None = None,
+    ) -> tuple[str, str] | None:
+        if source == "wechat":
+            return None
+        chat_key = (group_name or sender or "default").strip()
+        key = (source, chat_key)
+        now_t = time.time()
+        buf = event_buffers.setdefault(
+            key,
+            {
+                "messages": [],
+                "attachments": [],
+                "last_ts": now_t,
+                "group_name": group_name,
+                "sender": sender,
+            },
+        )
+        if text.strip():
+            buf["messages"].append(
+                {
+                    "sender": sender or group_name or "群成员",
+                    "text": text.strip(),
+                    "ts": datetime.now().strftime("%H:%M"),
+                }
+            )
+        if attachments:
+            buf["attachments"].extend(attachments)
+        buf["last_ts"] = now_t
+        return key
 
     async def ingest_event(
         *,
@@ -116,44 +204,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         target_id: str = "",
         dedup_key: str | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        immediate: bool = True,
     ) -> dict[str, Any]:
-        triaged = await triage_with_qwen(
-            text,
-            ollama_base_url=cfg.ollama_base_url,
-            model=cfg.ollama_model,
-            sender=sender,
-            group_name=group_name,
-        )
-        item = db.add_item(
+        if source == "wechat":
+            return {"ignored": True, "reason": "wechat_disabled"}
+        key = enqueue_message(
+            text=text,
             source=source,
-            category=triaged["category"],
-            title=triaged["title"],
-            summary=triaged["summary"],
             sender=sender,
             group_name=group_name,
-            dedup_key=dedup_key,
+            attachments=attachments,
         )
-        saved_atts = []
-        for att in attachments or []:
-            saved_atts.append(
-                db.add_attachment(
-                    item_id=item["id"],
-                    filename=att["filename"],
-                    stored_path=att["stored_path"],
-                    mime_type=att.get("mime_type", "application/octet-stream"),
-                )
-            )
-        draft = None
-        if cfg.enable_auto_drafts and triaged.get("needs_reply") and triaged.get("draft_reply"):
-            draft = db.add_draft(
-                content=triaged["draft_reply"],
-                item_id=item["id"],
-                channel=source,
-                recipient=group_name or sender,
-                target_id=target_id,
-            )
-        _rebuild_digest_md()
-        return {"item": item, "attachments": saved_atts, "draft": draft}
+        if key and (immediate or len(event_buffers[key]["messages"]) >= BATCH_MAX_MESSAGES):
+            res = await flush_event_group(key)
+            return res or {"ignored": True}
+        return {"buffered": True, "chat": group_name or sender}
 
     def _rebuild_digest_md() -> None:
         items = db.list_today_items()
@@ -198,26 +263,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         for block in [b.strip() for b in raw_inbox.split("\n---\n") if b.strip()]:
                             await ingest_event(text=block, source="inbox")
 
-                # 3. Poll macOS Notification Center (WeChat & QQ)
+                # 3. Poll macOS Notification Center (QQ only — buffered by conversation)
                 if cfg.enable_macos_nc_listener:
                     for ev in nc_listener.poll_new_messages():
-                        await ingest_event(
+                        enqueue_message(
                             text=ev["text"],
                             source=ev["source"],
                             sender=ev["sender"],
                             group_name=ev["group_name"],
-                            dedup_key=ev["dedup_key"],
                         )
 
-                # 4. Poll local attachments dropzone + WeChat/QQ received files
+                # 4. Poll local attachments dropzone + QQ received files (buffered)
                 if cfg.enable_attachments_watcher:
                     for f in att_watcher.poll_new_files():
-                        await ingest_event(
-                            text=f"收到文件附件：{f['filename']}",
+                        enqueue_message(
+                            text=f"发送了文件：{f['filename']}",
                             source=f["source"],
-                            dedup_key=f["dedup_key"],
+                            group_name="QQ 文件" if f["source"] == "qq" else "收件箱",
                             attachments=[f],
                         )
+
+                # 5. Flush quiet event buffers (20s quiet window or >= 12 msgs)
+                now_t = time.time()
+                ready_keys = [
+                    k for k, b in list(event_buffers.items())
+                    if (now_t - b["last_ts"] >= BATCH_QUIET_SECONDS) or (len(b["messages"]) >= BATCH_MAX_MESSAGES)
+                ]
+                for rk in ready_keys:
+                    await flush_event_group(rk)
             except Exception:
                 pass
             await asyncio.sleep(3.0)
@@ -344,8 +417,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             target_id=parsed["target_id"],
             dedup_key=parsed["dedup_key"],
             attachments=atts,
+            immediate=False,
         )
-        return {"ok": True, "item_id": res["item"]["id"]}
+        return {"ok": True, **res}
+
+    @app.post("/api/flush")
+    async def flush_pending_events() -> dict[str, Any]:
+        flushed = []
+        for k in list(event_buffers.keys()):
+            r = await flush_event_group(k)
+            if r:
+                flushed.append(r)
+        return {"flushed": len(flushed), "results": flushed}
 
     @app.get("/api/attachments/{att_id}/download")
     async def download_attachment(att_id: str) -> FileResponse:

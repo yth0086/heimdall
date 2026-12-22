@@ -1,8 +1,7 @@
-"""macOS read-only Notification Center listener (WeChat & QQ) + local received-files watcher.
+"""macOS read-only Notification Center listener (QQ ONLY) + local QQ received-files watcher.
 
-Zero process injection, zero encrypted DB cracking, zero UI focus hijacking.
-Requires macOS Full Disk Access for the host process to read usernoted/db2/db;
-degrades cleanly with an explicit permission hint if not yet granted.
+WeChat is intentionally disabled per user instruction; focuses exclusively on clean QQ ingestion.
+Never ingests pre-existing historical files on startup.
 """
 
 from __future__ import annotations
@@ -11,19 +10,20 @@ import mimetypes
 import plistlib
 import shutil
 import sqlite3
+import time
 import uuid
 from pathlib import Path
 from typing import Any
 
+# QQ only (WeChat disabled)
 TARGET_BUNDLES = {
-    "com.tencent.xinWeChat": "wechat",
     "com.tencent.qq": "qq",
     "com.tencent.mqq": "qq",
 }
 
 ALLOWED_WATCH_EXTS = {
     ".pdf", ".xls", ".xlsx", ".csv", ".doc", ".docx", ".ppt", ".pptx",
-    ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt",
+    ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt", ".zip",
 }
 
 
@@ -37,10 +37,11 @@ class MacOSNotificationListener:
 
     def status(self) -> dict[str, Any]:
         return {
+            "scope": "qq_only",
             "db_exists": self.db_path.exists(),
             "permission_ok": self.permission_ok,
             "last_rec_id": self.last_rec_id,
-            "hint": "" if self.permission_ok else "请在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」中勾选终端或 Heimdall.app 以启用微信/QQ 静默通知监听。",
+            "hint": "" if self.permission_ok else "请在「系统设置 → 隐私与安全性 → Full Disk Access」勾选 Heimdall.app 以启用 QQ 静默通知监听。",
             "last_error": self.last_error,
         }
 
@@ -120,19 +121,16 @@ class MacOSNotificationListener:
 
 
 class LocalAttachmentsWatcher:
-    """Watches ~/Hub/inbox plus local WeChat/QQ received file folders for new PDFs/tables/images."""
+    """Watches ~/Hub/inbox plus local QQ received files ONLY (strictly ignores files older than startup)."""
 
     def __init__(self, hub_inbox_dir: Path, attachments_dir: Path) -> None:
         self.hub_inbox_dir = hub_inbox_dir
         self.attachments_dir = attachments_dir
+        self.started_at: float = time.time()
         self.seen_files: set[str] = set()
-        self.initialized: bool = False
 
     def _watch_roots(self) -> list[tuple[str, Path]]:
         roots: list[tuple[str, Path]] = [("inbox", self.hub_inbox_dir)]
-        wx_root = Path.home() / "Library" / "Containers" / "com.tencent.xinWeChat" / "Data" / "Documents" / "xwechat_files"
-        if wx_root.exists():
-            roots.append(("wechat", wx_root))
         qq_root = Path.home() / "Library" / "Containers" / "com.tencent.qq" / "Data" / "Library" / "Application Support" / "QQ"
         if qq_root.exists():
             roots.append(("qq", qq_root))
@@ -144,7 +142,7 @@ class LocalAttachmentsWatcher:
             if not root.exists():
                 continue
             try:
-                candidates = list(root.glob("*")) if source == "inbox" else list(root.glob("**/msg/file/**/*")) + list(root.glob("**/nt_data/File/**/*"))
+                candidates = list(root.glob("*")) if source == "inbox" else list(root.glob("**/nt_data/File/**/*"))
             except OSError:
                 continue
 
@@ -156,10 +154,16 @@ class LocalAttachmentsWatcher:
                 key = str(p)
                 if key in self.seen_files:
                     continue
-                self.seen_files.add(key)
-                if not self.initialized and source != "inbox":
+                try:
+                    mtime = p.stat().st_mtime
+                except OSError:
+                    continue
+                # Never ingest historical files from before Heimdall started
+                if source != "inbox" and mtime < self.started_at:
+                    self.seen_files.add(key)
                     continue
 
+                self.seen_files.add(key)
                 safe_name = f"{uuid.uuid4().hex[:8]}_{p.name}"
                 dest = self.attachments_dir / safe_name
                 try:
@@ -178,6 +182,4 @@ class LocalAttachmentsWatcher:
                     )
                 except OSError:
                     continue
-
-        self.initialized = True
         return found
