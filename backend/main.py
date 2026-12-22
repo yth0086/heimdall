@@ -144,7 +144,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             )
         draft = None
-        if triaged.get("needs_reply") and triaged.get("draft_reply"):
+        if cfg.enable_auto_drafts and triaged.get("needs_reply") and triaged.get("draft_reply"):
             draft = db.add_draft(
                 content=triaged["draft_reply"],
                 item_id=item["id"],

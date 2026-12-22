@@ -62,6 +62,7 @@ class Settings:
     onebot_access_token: str
     enable_macos_nc_listener: bool
     enable_attachments_watcher: bool
+    enable_auto_drafts: bool
 
 
 def get_settings() -> Settings:
@@ -96,4 +97,5 @@ def get_settings() -> Settings:
         onebot_access_token=os.environ.get("ONEBOT_ACCESS_TOKEN", "").strip(),
         enable_macos_nc_listener=os.environ.get("ENABLE_MACOS_NC_LISTENER", "true").lower() == "true",
         enable_attachments_watcher=os.environ.get("ENABLE_ATTACHMENTS_WATCHER", "true").lower() == "true",
+        enable_auto_drafts=os.environ.get("ENABLE_AUTO_DRAFTS", "false").lower() == "true",
     )

@@ -107,6 +107,7 @@ class TestFastAPIContract(unittest.TestCase):
                 onebot_access_token="",
                 enable_macos_nc_listener=False,
                 enable_attachments_watcher=False,
+                enable_auto_drafts=False,
             )
             app = create_app(cfg)
             client = TestClient(app)

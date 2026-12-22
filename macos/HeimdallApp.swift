@@ -7,12 +7,43 @@ final class BifrostHUDModel: ObservableObject {
     @Published var gravityInfo: String = "IDLE"
     @Published var listenerInfo: String = "CHECKING"
     private var timer: Timer?
+    private var backendProc: Process?
 
     init() {
-        refresh()
+        startManagedBackendIfNeeded()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            self?.refresh()
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
             self?.refresh()
         }
+    }
+
+    deinit {
+        stopManagedBackend()
+    }
+
+    func startManagedBackendIfNeeded() {
+        let projectDir = (NSHomeDirectory() as NSString).appendingPathComponent("Desktop/developingapps/heimdall")
+        let pythonBin = (projectDir as NSString).appendingPathComponent(".venv/bin/python")
+        guard FileManager.default.fileExists(atPath: pythonBin) else { return }
+
+        let proc = Process()
+        proc.currentDirectoryURL = URL(fileURLWithPath: projectDir)
+        proc.executableURL = URL(fileURLWithPath: pythonBin)
+        proc.arguments = ["-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8787"]
+        var env = ProcessInfo.processInfo.environment
+        env["PYTHONPATH"] = projectDir
+        proc.environment = env
+        try? proc.run()
+        self.backendProc = proc
+    }
+
+    func stopManagedBackend() {
+        if let p = backendProc, p.isRunning {
+            p.terminate()
+        }
+        backendProc = nil
     }
 
     func refresh() {
@@ -95,6 +126,7 @@ struct HeimdallApp: App {
                 }
                 Divider()
                 Button("退出 Heimdall") {
+                    hud.stopManagedBackend()
                     NSApp.terminate(nil)
                 }
             }
