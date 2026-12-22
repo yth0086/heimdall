@@ -1,0 +1,128 @@
+(() => {
+  "use strict";
+
+  const ENDPOINT = "http://127.0.0.1:8787/api/spec/auto-save";
+  let wasGenerating = false;
+  let settleTimer = null;
+  let lastSavedHash = "";
+
+  function simpleHash(str) {
+    let h = 0;
+    for (let i = 0; i < str.length; i++) {
+      h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+    }
+    return String(h) + "_" + str.length;
+  }
+
+  function createPill() {
+    if (document.getElementById("heimdall-autosave-pill")) return;
+    const pill = document.createElement("button");
+    pill.id = "heimdall-autosave-pill";
+    pill.type = "button";
+    pill.textContent = "Heimdall · 自动存盘就绪";
+    Object.assign(pill.style, {
+      position: "fixed",
+      right: "18px",
+      bottom: "18px",
+      zIndex: "99999",
+      background: "#111113",
+      color: "#EDEDEF",
+      border: "1px solid rgba(255,255,255,0.18)",
+      borderRadius: "999px",
+      padding: "6px 12px",
+      fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+      fontSize: "11px",
+      letterSpacing: "0.04em",
+      cursor: "pointer",
+      opacity: "0.86",
+    });
+    pill.title = "点击可立即手动保存当前最新一条 Gemini 回复到 ~/Hub/";
+    pill.addEventListener("click", () => saveLatest(true));
+    document.body.appendChild(pill);
+  }
+
+  function setStatus(text) {
+    const pill = document.getElementById("heimdall-autosave-pill");
+    if (pill) pill.textContent = text;
+  }
+
+  function isCurrentlyGenerating() {
+    // Gemini shows a Stop response button / aria-label while streaming
+    const stopBtn = document.querySelector(
+      'button[aria-label*="Stop"], button[aria-label*="停止"], .stop-icon, mat-icon[fonticon="stop"]'
+    );
+    return Boolean(stopBtn && stopBtn.offsetParent !== null);
+  }
+
+  function extractLatestResponse() {
+    const selectors = [
+      "model-response .markdown",
+      "message-content .markdown",
+      ".model-response-text",
+      "model-response",
+    ];
+    for (const sel of selectors) {
+      const nodes = document.querySelectorAll(sel);
+      if (nodes.length > 0) {
+        const last = nodes[nodes.length - 1];
+        const text = (last.innerText || "").trim();
+        if (text.length >= 20) return text;
+      }
+    }
+    return "";
+  }
+
+  async function saveLatest(force = false) {
+    const content = extractLatestResponse();
+    if (!content) {
+      if (force) setStatus("Heimdall · 未检测到回复内容");
+      return;
+    }
+    const h = simpleHash(content);
+    if (!force && h === lastSavedHash) return;
+
+    setStatus("Heimdall · 正在存盘…");
+    try {
+      const title = (document.title || "").replace(/\s*[-–|]\s*Gemini.*$/i, "").trim();
+      const res = await fetch(ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          content,
+          kind: "auto",
+          url: window.location.href,
+        }),
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      lastSavedHash = h;
+      setStatus(`Heimdall · 已存 ${data.filename.slice(0, 22)}`);
+    } catch (e) {
+      setStatus("Heimdall · 本地服务未连上");
+    }
+  }
+
+  function tick() {
+    createPill();
+    const generating = isCurrentlyGenerating();
+    if (generating) {
+      wasGenerating = true;
+      if (settleTimer) {
+        clearTimeout(settleTimer);
+        settleTimer = null;
+      }
+      setStatus("Heimdall · 等待生成完成…");
+    } else if (wasGenerating) {
+      wasGenerating = false;
+      setStatus("Heimdall · 即将自动存盘…");
+      settleTimer = setTimeout(() => {
+        settleTimer = null;
+        saveLatest(false);
+      }, 2500);
+    }
+  }
+
+  createPill();
+  setInterval(tick, 1200);
+})();

@@ -137,6 +137,16 @@ class TestFastAPIContract(unittest.TestCase):
             self.assertIn("GM ", bifrost["menubar_text"])
             self.assertIn("QW ", bifrost["menubar_text"])
 
+            # Gemini auto-save endpoint writes both ~/Hub/outputs/*.md and ~/Hub/SPEC.md
+            saved = client.post(
+                "/api/spec/auto-save",
+                json={"title": "大创方案", "content": "# 架构 SPEC\n\n完整内容", "kind": "auto"},
+            )
+            self.assertEqual(saved.status_code, 200)
+            self.assertTrue(saved.json()["updated_spec"])
+            self.assertTrue((root / "SPEC.md").exists())
+            self.assertEqual(len(client.get("/api/outputs").json()["outputs"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -99,6 +99,13 @@ class CalibrateBifrost(BaseModel):
     reset: bool = False
 
 
+class GeminiAutoSave(BaseModel):
+    title: str = ""
+    content: str
+    kind: str = "auto"  # "spec" | "doc" | "auto"
+    url: str = ""
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or get_settings()
     db = HeimdallDB(cfg.db_path, cfg.attachments_dir, cfg.digest_file)
@@ -511,6 +518,76 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/bifrost/pack-hit")
     async def bifrost_pack_hit() -> dict[str, Any]:
         return {"metrics": db.update_bifrost_metrics(pack_delta=1)}
+
+    @app.post("/api/spec/auto-save")
+    async def gemini_auto_save(body: GeminiAutoSave) -> dict[str, Any]:
+        text = body.content.strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="Empty content")
+
+        now = datetime.now()
+        now_iso = now.isoformat(timespec="seconds")
+        outputs_dir = cfg.hub_dir / "outputs"
+        outputs_dir.mkdir(parents=True, exist_ok=True)
+
+        # Clean filename slug from title or first heading
+        raw_title = body.title.strip()
+        if not raw_title:
+            first_line = text.splitlines()[0].lstrip("#").strip()
+            raw_title = first_line[:24] or "gemini_output"
+        safe_title = "".join(c if (c.isalnum() or c in "-_ ") else "_" for c in raw_title).strip().replace(" ", "_")[:36] or "gemini_output"
+        out_file = outputs_dir / f"{now.strftime('%Y-%m-%d_%H%M')}_{safe_title}.md"
+
+        header = f"<!-- Saved automatically by Heimdall Bifrost at {now_iso} -->\n"
+        if body.url:
+            header += f"<!-- Source: {body.url} -->\n"
+        full_doc = header + "\n" + text + "\n"
+        out_file.write_text(full_doc, encoding="utf-8")
+
+        # Also update ~/Hub/SPEC.md when kind is spec/auto
+        kind = body.kind.lower()
+        is_spec = kind == "spec" or (kind == "auto" and any(k in text.lower() for k in ("spec", "api", "schema", "接口", "架构", "目录", "代码", "phase")))
+        if is_spec:
+            cfg.spec_file.write_text(full_doc, encoding="utf-8")
+
+        db.update_bifrost_metrics(spec_updated_at=now_iso)
+        try:
+            st = json.loads(cfg.bifrost_state_file.read_text(encoding="utf-8")) if cfg.bifrost_state_file.exists() else {}
+        except Exception:
+            st = {}
+        st["date"] = date.today().isoformat()
+        st["spec_updated_at"] = now_iso
+        st["last_auto_save"] = str(out_file.name)
+        cfg.bifrost_state_file.write_text(json.dumps(st, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+        # Optional mobile push alert
+        from backend.gatekeeper import send_mobile_push
+        await send_mobile_push(cfg, "Bifrost", f"[Bifrost] Gemini 任务已完成并自动保存：{out_file.name}")
+
+        return {
+            "ok": True,
+            "saved_file": str(out_file),
+            "filename": out_file.name,
+            "updated_spec": is_spec,
+            "saved_at": now_iso,
+        }
+
+    @app.get("/api/outputs")
+    async def list_auto_saved_outputs() -> dict[str, Any]:
+        outputs_dir = cfg.hub_dir / "outputs"
+        if not outputs_dir.exists():
+            return {"outputs": []}
+        files = sorted(outputs_dir.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)[:15]
+        return {
+            "outputs": [
+                {
+                    "filename": p.name,
+                    "size_bytes": p.stat().st_size,
+                    "modified_at": datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds"),
+                }
+                for p in files
+            ]
+        }
 
     @app.post("/api/bifrost/calibrate")
     async def bifrost_calibrate(body: CalibrateBifrost) -> dict[str, Any]:
