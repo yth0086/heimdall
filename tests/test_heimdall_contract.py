@@ -109,6 +109,7 @@ class TestFastAPIContract(unittest.TestCase):
                 enable_attachments_watcher=False,
                 enable_auto_drafts=False,
                 access_token="",
+                gemini_api_key="",
             )
             app = create_app(cfg)
             client = TestClient(app)

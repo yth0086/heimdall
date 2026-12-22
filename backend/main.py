@@ -110,6 +110,13 @@ class FeedbackBody(BaseModel):
     label: str  # "important" | "noise"
 
 
+class GeminiRunBody(BaseModel):
+    prompt: str
+    title: str = ""
+    prefer: str = "auto"  # "auto" | "cli" | "api"
+    save_to_hub: bool = True
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or get_settings()
     db = HeimdallDB(cfg.db_path, cfg.attachments_dir, cfg.digest_file)
@@ -592,6 +599,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "updated_spec": is_spec,
             "saved_at": now_iso,
         }
+
+    @app.post("/api/gemini/run")
+    async def api_gemini_run(body: GeminiRunBody) -> dict[str, Any]:
+        from backend.gemini_worker import run_gemini_headless
+        res = await run_gemini_headless(
+            body.prompt,
+            api_key=cfg.gemini_api_key,
+            prefer=body.prefer,
+        )
+        if not res.get("ok"):
+            raise HTTPException(status_code=502, detail=res.get("error", "Gemini headless call failed"))
+        saved = None
+        if body.save_to_hub:
+            saved = await gemini_auto_save(
+                GeminiAutoSave(title=body.title, content=res["text"], kind="auto")
+            )
+        return {"ok": True, "backend": res["backend"], "model": res["model"], "text": res["text"], "saved": saved}
 
     @app.get("/api/outputs")
     async def list_auto_saved_outputs() -> dict[str, Any]:

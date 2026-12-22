@@ -64,6 +64,7 @@ class Settings:
     enable_attachments_watcher: bool
     enable_auto_drafts: bool
     access_token: str
+    gemini_api_key: str
 
 
 def get_settings() -> Settings:
@@ -100,4 +101,5 @@ def get_settings() -> Settings:
         enable_attachments_watcher=os.environ.get("ENABLE_ATTACHMENTS_WATCHER", "true").lower() == "true",
         enable_auto_drafts=os.environ.get("ENABLE_AUTO_DRAFTS", "false").lower() == "true",
         access_token=os.environ.get("HEIMDALL_ACCESS_TOKEN", "").strip(),
+        gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
     )
