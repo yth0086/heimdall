@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0A0A0B" />
+  <link rel="manifest" href="/manifest.json" />
+  <title>Heimdall</title>
+  <style>
+    :root, [data-theme="dark"] {
+      --bg: #0A0A0B;
+      --surface: #111113;
+      --well: #18181B;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --ink-1: #EDEDEF;
+      --ink-2: #9A9AA1;
+      --ink-3: #63636B;
+      --inv-bg: #EDEDEF;
+      --inv-ink: #0A0A0B;
+      --mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+    }
+    [data-theme="light"] {
+      --bg: #F4F3EF;
+      --surface: #FAF9F6;
+      --well: #ECEAE3;
+      --border: rgba(15, 15, 18, 0.09);
+      --border-strong: rgba(15, 15, 18, 0.20);
+      --ink-1: #121214;
+      --ink-2: #5A5A62;
+      --ink-3: #8A8A92;
+      --inv-bg: #121214;
+      --inv-ink: #FAF9F6;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      background: var(--bg);
+      color: var(--ink-1);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+    .col {
+      max-width: 620px;
+      margin: 0 auto;
+      min-height: 100vh;
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: color-mix(in srgb, var(--bg) 88%, transparent);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 18px 10px;
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .brand-title {
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.22em;
+    }
+    .brand-date {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-3);
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn-ghost {
+      appearance: none;
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--ink-2);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .btn-ghost:hover { border-color: var(--border-strong); color: var(--ink-1); }
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-top: 1px solid var(--border);
+    }
+    .tab {
+      appearance: none;
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--ink-3);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 11px 0;
+      cursor: pointer;
+      letter-spacing: 0.04em;
+    }
+    .tab.active {
+      color: var(--ink-1);
+      border-bottom-color: var(--ink-1);
+    }
+    .section-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 18px;
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      color: var(--ink-3);
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .card {
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .card-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-3);
+      gap: 8px;
+    }
+    .tag {
+      border: 1px solid var(--border-strong);
+      padding: 1px 6px;
+      border-radius: 4px;
+      color: var(--ink-2);
+      text-transform: uppercase;
+      font-size: 10px;
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.4;
+      color: var(--ink-1);
+    }
+    .card-body {
+      font-size: 13.5px;
+      line-height: 1.6;
+      color: var(--ink-2);
+      white-space: pre-wrap;
+    }
+    .att-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 4px;
+    }
+    .att-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      background: var(--well);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .att-name {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--ink-1);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .btn-primary {
+      appearance: none;
+      background: var(--inv-bg);
+      color: var(--inv-ink);
+      border: 1px solid var(--inv-bg);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .btn-primary:hover { opacity: 0.86; }
+    .btn-outline {
+      appearance: none;
+      background: transparent;
+      color: var(--ink-1);
+      border: 1px solid var(--border-strong);
+      font-size: 12px;
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .btn-outline:hover { background: var(--well); }
+    textarea.draft-edit {
+      width: 100%;
+      min-height: 72px;
+      background: var(--well);
+      color: var(--ink-1);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-family: var(--sans);
+      font-size: 13.5px;
+      line-height: 1.5;
+      resize: vertical;
+    }
+    .row-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .metric-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .metric-val {
+      font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    .mono-sub {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--ink-2);
+    }
+    .empty {
+      padding: 56px 24px;
+      text-align: center;
+      color: var(--ink-3);
+      font-size: 13px;
+      font-family: var(--mono);
+      letter-spacing: 0.06em;
+    }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%);
+      background: var(--inv-bg);
+      color: var(--inv-ink);
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms ease;
+      z-index: 50;
+    }
+    .toast.show { opacity: 1; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="col">
+    <header>
+      <div class="topbar">
+        <div class="brand">
+          <span class="brand-title">HEIMDALL</span>
+          <span class="brand-date" id="today-date">--</span>
+        </div>
+        <div class="top-actions">
+          <button class="btn-ghost" id="refresh-btn">SYNC</button>
+          <button class="btn-ghost" id="theme-btn">◐</button>
+        </div>
+      </div>
+      <nav class="tabs">
+        <button class="tab active" data-tab="feed">事务</button>
+        <button class="tab" data-tab="drafts">拟稿</button>
+        <button class="tab" data-tab="bifrost">Bifrost</button>
+      </nav>
+    </header>
+
+    <main id="view-feed"></main>
+    <main id="view-drafts" class="hidden"></main>
+    <main id="view-bifrost" class="hidden"></main>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let currentTab = "feed";
+
+    const savedTheme = localStorage.getItem("heimdall_theme") || "dark";
+    document.documentElement.setAttribute("data-theme", savedTheme);
+
+    function toast(msg) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), 2000);
+    }
+
+    function esc(s) {
+      return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function fmtSize(n) {
+      if (!n) return "0 B";
+      if (n < 1024) return n + " B";
+      if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+      return (n / 1048576).toFixed(1) + " MB";
+    }
+
+    async function saveAttachment(attId, filename, downloadUrl) {
+      try {
+        const res = await fetch(downloadUrl);
+        if (!res.ok) throw new Error("download failed");
+        const blob = await res.blob();
+        const file = new File([blob], filename, { type: blob.type || "application/octet-stream" });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: filename });
+        } else {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+        await fetch(`/api/attachments/${attId}/mark-saved`, { method: "POST" });
+        toast("已保存：" + filename);
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+        window.location.href = downloadUrl;
+      }
+    }
+
+    async function renderFeed() {
+      const res = await fetch("/api/feed", { cache: "no-store" });
+      const data = await res.json();
+      $("today-date").textContent = data.date;
+      const root = $("view-feed");
+      const items = data.items || [];
+
+      if (!items.length) {
+        root.innerHTML = `<div class="section-bar"><span>EPHEMERAL · 阅后即焚</span><span>23:59 自动清空</span></div><div class="empty">今日暂无待处理事务</div>`;
+        return;
+      }
+
+      const groups = [
+        ["high_priority", "高优先级待办"],
+        ["tech_learning", "技术 / 学习待解决"],
+        ["archived", "已静默归档"],
+      ];
+      let html = `<div class="section-bar"><span>EPHEMERAL · 仅展示当日</span><span>23:59 物理清理</span></div>`;
+      for (const [key, label] of groups) {
+        const list = items.filter((i) => i.category === key);
+        if (!list.length) continue;
+        html += `<div class="section-bar"><span>${label}</span><span>${list.length}</span></div>`;
+        for (const item of list) {
+          const who = [item.group_name, item.sender].filter(Boolean).join(" · ");
+          const atts = (item.attachments || []).map((a) => `
+            <div class="att-row">
+              <div class="att-name">${esc(a.filename)} · ${fmtSize(a.size_bytes)}</div>
+              <button class="btn-primary" onclick="saveAttachment('${esc(a.id)}','${esc(a.filename)}','${esc(a.download_url)}')">保存至文件</button>
+            </div>
+          `).join("");
+          html += `
+            <article class="card">
+              <div class="card-meta">
+                <span><span class="tag">${esc(item.source)}</span> ${esc(who)}</span>
+                <span>${esc((item.created_at || "").slice(11, 16))}</span>
+              </div>
+              <div class="card-title">${esc(item.title)}</div>
+              <div class="card-body">${esc(item.summary)}</div>
+              ${atts ? `<div class="att-list">${atts}</div>` : ""}
+            </article>
+          `;
+        }
+      }
+      root.innerHTML = html;
+    }
+
+    async function renderDrafts() {
+      const res = await fetch("/api/drafts", { cache: "no-store" });
+      const data = await res.json();
+      const root = $("view-drafts");
+      const drafts = data.drafts || [];
+      if (!drafts.length) {
+        root.innerHTML = `<div class="section-bar"><span>FUTURE DRAFTS</span><span>当日有效</span></div><div class="empty">今日暂无待发草稿</div>`;
+        return;
+      }
+      let html = `<div class="section-bar"><span>FUTURE DRAFTS</span><span>${drafts.length}</span></div>`;
+      for (const d of drafts) {
+        const canDirectSend = d.channel === "qq" && d.target_id;
+        html += `
+          <article class="card">
+            <div class="card-meta">
+              <span><span class="tag">${esc(d.channel)}</span> ${esc(d.recipient || "待回复对象")}</span>
+              <span>${esc(d.status)}</span>
+            </div>
+            <textarea class="draft-edit" id="draft-${esc(d.id)}">${esc(d.content)}</textarea>
+            <div class="row-actions">
+              <button class="btn-primary" onclick="copyDraft('${esc(d.id)}')">一键复制</button>
+              <button class="btn-outline" onclick="saveDraft('${esc(d.id)}')">保存微调</button>
+              ${canDirectSend ? `<button class="btn-outline" onclick="sendDraft('${esc(d.id)}')">经 QQ 发送</button>` : ""}
+            </div>
+          </article>
+        `;
+      }
+      root.innerHTML = html;
+    }
+
+    async function copyDraft(id) {
+      const val = $(`draft-${id}`).value;
+      await navigator.clipboard.writeText(val);
+      toast("草稿已复制");
+    }
+
+    async function saveDraft(id) {
+      const content = $(`draft-${id}`).value;
+      await fetch(`/api/drafts/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content })
+      });
+      toast("已保存微调");
+    }
+
+    async function sendDraft(id) {
+      await saveDraft(id);
+      const res = await fetch(`/api/drafts/${id}/send`, { method: "POST" });
+      if (res.ok) { toast("已通过 QQ 发送"); renderDrafts(); }
+      else { const err = await res.json(); toast(err.detail || "发送失败"); }
+    }
+
+    async function renderBifrost() {
+      const res = await fetch("/api/bifrost", { cache: "no-store" });
+      const b = await res.json();
+      $("today-date").textContent = b.date;
+      const root = $("view-bifrost");
+      const nc = b.listeners.macos_notifications;
+      root.innerHTML = `
+        <div class="section-bar"><span>BIFROST · READ-ONLY HUD</span><span>${esc(b.menubar_text)}</span></div>
+
+        <section class="card">
+          <div class="card-meta"><span>GEMINI WINDOW & QUOTA</span><span>${esc((b.gemini.schedule || []).join(" · "))}</span></div>
+          <div class="metric-row">
+            <div class="metric-val">${b.gemini.allowed ? "OPEN" : "LOCKED"}</div>
+            <div class="mono-sub">${b.gemini.allowed ? `剩余 ${b.gemini.minutes_remaining}m` : `下一窗 ${esc(b.gemini.next_window)}`}</div>
+          </div>
+          <div class="mono-sub">今日 pack 估算：${b.gemini.pack_count} / ${b.gemini.daily_limit}</div>
+          <div class="row-actions">
+            <button class="btn-outline" onclick="calibratePack(true)">归零计数</button>
+            <button class="btn-outline" onclick="calibratePack(false)">手动校准</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-meta"><span>OLLAMA HEADLESS (${esc(b.ollama.model)})</span><span>${b.ollama.online ? "ONLINE" : "OFFLINE"}</span></div>
+          <div class="metric-row">
+            <div class="metric-val">${b.ollama.memory_gb.toFixed(2)} GB</div>
+            <div class="mono-sub">系统可用内存 ${b.ollama.system_free_gb.toFixed(1)} GB</div>
+          </div>
+          <div class="row-actions">
+            <button class="btn-primary" onclick="unloadOllama()">卸载模型释放内存</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-meta"><span>GRAVITY & SPEC BUS</span><span>${esc(b.gravity.gate_state)}</span></div>
+          <div class="metric-row">
+            <div class="metric-val">${esc(b.gravity.status_label)}</div>
+            <div class="mono-sub">SPEC 更新：${esc(b.gravity.spec_updated_at || "尚未写入")}</div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-meta"><span>WECHAT & QQ LISTENERS</span><span>${nc.permission_ok ? "ACTIVE" : "NEED PERMISSION"}</span></div>
+          <div class="mono-sub">macOS 通知中心（微信/QQ）：${nc.permission_ok ? "已静默监听中" : esc(nc.hint)}</div>
+          <div class="mono-sub">QQ OneBot Webhook：POST /api/connectors/onebot</div>
+        </section>
+      `;
+    }
+
+    async function unloadOllama() {
+      const res = await fetch("/api/bifrost/ollama/unload", { method: "POST" });
+      toast(res.ok ? "已卸载 qwen3.5:9b 释放内存" : "卸载失败");
+      renderBifrost();
+    }
+
+    async function calibratePack(reset) {
+      if (reset) {
+        await fetch("/api/bifrost/calibrate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reset: true })
+        });
+        toast("已归零");
+        renderBifrost();
+        return;
+      }
+      const raw = prompt("输入当前已用 pack 次数：", "0");
+      if (raw === null) return;
+      const n = parseInt(raw, 10);
+      if (isNaN(n) || n < 0) return;
+      await fetch("/api/bifrost/calibrate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gemini_pack_count: n })
+      });
+      toast("已校准为 " + n);
+      renderBifrost();
+    }
+
+    async function refreshActive() {
+      if (currentTab === "feed") await renderFeed();
+      else if (currentTab === "drafts") await renderDrafts();
+      else await renderBifrost();
+    }
+
+    document.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentTab = btn.dataset.tab;
+        document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b === btn));
+        ["feed", "drafts", "bifrost"].forEach((t) => $(`view-${t}`).classList.toggle("hidden", t !== currentTab));
+        refreshActive();
+      });
+    });
+
+    $("theme-btn").addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("heimdall_theme", next);
+    });
+
+    $("refresh-btn").addEventListener("click", () => { refreshActive(); toast("已同步"); });
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    refreshActive();
+    setInterval(refreshActive, 5000);
+  </script>
+</body>
+</html>

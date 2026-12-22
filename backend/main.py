@@ -1,0 +1,463 @@
+"""Heimdall v2.0 FastAPI backend — Triage, Future Drafts, Ephemeral Daily Purge, Bifrost & Connectors."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import mimetypes
+import subprocess
+import uuid
+from contextlib import asynccontextmanager
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from backend.config import PROJECT_ROOT, Settings, get_settings
+from backend.connectors.macos_listener import LocalAttachmentsWatcher, MacOSNotificationListener
+from backend.connectors.qq_onebot import download_onebot_media, parse_onebot_event, send_onebot_reply
+from backend.db import HeimdallDB
+from backend.gatekeeper import GatekeeperMonitor
+from backend.qwen_digest import get_ollama_memory_status, triage_with_qwen
+
+WEB_DIR = PROJECT_ROOT / "web"
+
+
+def _system_free_memory_gb() -> float:
+    try:
+        out = subprocess.check_output(["vm_stat"], text=True, timeout=1.5)
+        page_size = 16384
+        free_pages = 0
+        for line in out.splitlines():
+            if "page size of" in line:
+                parts = line.split("page size of", 1)[1].strip().split()
+                if parts and parts[0].isdigit():
+                    page_size = int(parts[0])
+            elif line.startswith(("Pages free:", "Pages inactive:", "Pages speculative:")):
+                val = line.split(":", 1)[1].strip().rstrip(".")
+                if val.isdigit():
+                    free_pages += int(val)
+        return round((free_pages * page_size) / (1024**3), 2)
+    except Exception:
+        return 0.0
+
+
+async def _fetch_gravity_status(gravity_url: str) -> dict[str, Any]:
+    try:
+        async with httpx.AsyncClient(timeout=1.2) as client:
+            r = await client.get(gravity_url)
+            r.raise_for_status()
+            d = r.json()
+            return {
+                "online": True,
+                "antigravity_running": bool(d.get("antigravity_running", False)),
+                "gate_state": d.get("gate", {}).get("state", "SEALED"),
+                "seconds_until_change": d.get("gate", {}).get("seconds_until_change", 0),
+                "sessions_used": d.get("quota", {}).get("sessions_used", 0),
+            }
+    except Exception:
+        # Fallback direct process check if Gravity HTTP server is closed
+        running = False
+        try:
+            out = subprocess.check_output(["ps", "-Ax", "-o", "args="], text=True, timeout=1.2)
+            running = any("/Antigravity.app/Contents/MacOS/Antigravity" in line for line in out.splitlines())
+        except Exception:
+            pass
+        return {
+            "online": False,
+            "antigravity_running": running,
+            "gate_state": "UNKNOWN",
+            "seconds_until_change": 0,
+            "sessions_used": 0,
+        }
+
+
+class IngestJSON(BaseModel):
+    text: str
+    source: str = "inbox"
+    sender: str = ""
+    group_name: str = ""
+    target_id: str = ""
+    dedup_key: str | None = None
+
+
+class DraftUpdate(BaseModel):
+    content: str | None = None
+    status: str | None = None
+
+
+class CalibrateBifrost(BaseModel):
+    gemini_pack_count: int | None = None
+    gemini_daily_limit: int | None = None
+    reset: bool = False
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    cfg = settings or get_settings()
+    db = HeimdallDB(cfg.db_path, cfg.attachments_dir, cfg.digest_file)
+    gatekeeper = GatekeeperMonitor(cfg)
+    nc_listener = MacOSNotificationListener()
+    att_watcher = LocalAttachmentsWatcher(cfg.inbox_drop_dir, cfg.attachments_dir)
+
+    last_purge_day = {"value": date.today().isoformat()}
+
+    async def ingest_event(
+        *,
+        text: str,
+        source: str,
+        sender: str = "",
+        group_name: str = "",
+        target_id: str = "",
+        dedup_key: str | None = None,
+        attachments: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        triaged = await triage_with_qwen(
+            text,
+            ollama_base_url=cfg.ollama_base_url,
+            model=cfg.ollama_model,
+            sender=sender,
+            group_name=group_name,
+        )
+        item = db.add_item(
+            source=source,
+            category=triaged["category"],
+            title=triaged["title"],
+            summary=triaged["summary"],
+            sender=sender,
+            group_name=group_name,
+            dedup_key=dedup_key,
+        )
+        saved_atts = []
+        for att in attachments or []:
+            saved_atts.append(
+                db.add_attachment(
+                    item_id=item["id"],
+                    filename=att["filename"],
+                    stored_path=att["stored_path"],
+                    mime_type=att.get("mime_type", "application/octet-stream"),
+                )
+            )
+        draft = None
+        if triaged.get("needs_reply") and triaged.get("draft_reply"):
+            draft = db.add_draft(
+                content=triaged["draft_reply"],
+                item_id=item["id"],
+                channel=source,
+                recipient=group_name or sender,
+                target_id=target_id,
+            )
+        _rebuild_digest_md()
+        return {"item": item, "attachments": saved_atts, "draft": draft}
+
+    def _rebuild_digest_md() -> None:
+        items = db.list_today_items()
+        lines = [f"# Heimdall 当日简报 ({date.today().isoformat()})\n"]
+        labels = [
+            ("high_priority", "## 高优先级待办"),
+            ("tech_learning", "## 技术 / 学习待解决"),
+            ("archived", "## 已静默归档"),
+        ]
+        for cat, heading in labels:
+            group = [x for x in items if x["category"] == cat]
+            if not group:
+                continue
+            lines.append(heading)
+            for x in group:
+                att_note = f" [附件×{len(x['attachments'])}]" if x["attachments"] else ""
+                lines.append(f"- **{x['title']}** ({x['source']}): {x['summary']}{att_note}")
+            lines.append("")
+        try:
+            cfg.digest_file.write_text("\n".join(lines), encoding="utf-8")
+        except OSError:
+            pass
+
+    async def background_loop() -> None:
+        while True:
+            try:
+                now = datetime.now()
+                today_s = now.date().isoformat()
+                # Daily automatic burn-after-reading purge at 23:59 or day rollover
+                if today_s != last_purge_day["value"] or (now.hour == 23 and now.minute == 59 and now.second < 10):
+                    db.purge_expired(keep_day=today_s, purge_all=(now.hour == 23 and now.minute == 59))
+                    last_purge_day["value"] = today_s
+
+                # 1. Gemini Gatekeeper tick
+                await gatekeeper.tick(now)
+
+                # 2. Poll ~/Hub/00_inbox.md (if non-empty, ingest and clear)
+                if cfg.inbox_file.exists():
+                    raw_inbox = cfg.inbox_file.read_text(encoding="utf-8").strip()
+                    if raw_inbox:
+                        cfg.inbox_file.write_text("", encoding="utf-8")
+                        for block in [b.strip() for b in raw_inbox.split("\n---\n") if b.strip()]:
+                            await ingest_event(text=block, source="inbox")
+
+                # 3. Poll macOS Notification Center (WeChat & QQ)
+                if cfg.enable_macos_nc_listener:
+                    for ev in nc_listener.poll_new_messages():
+                        await ingest_event(
+                            text=ev["text"],
+                            source=ev["source"],
+                            sender=ev["sender"],
+                            group_name=ev["group_name"],
+                            dedup_key=ev["dedup_key"],
+                        )
+
+                # 4. Poll local attachments dropzone + WeChat/QQ received files
+                if cfg.enable_attachments_watcher:
+                    for f in att_watcher.poll_new_files():
+                        await ingest_event(
+                            text=f"收到文件附件：{f['filename']}",
+                            source=f["source"],
+                            dedup_key=f["dedup_key"],
+                            attachments=[f],
+                        )
+            except Exception:
+                pass
+            await asyncio.sleep(3.0)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        db.purge_expired()
+        task = asyncio.create_task(background_loop())
+        try:
+            yield
+        finally:
+            task.cancel()
+
+    app = FastAPI(title="Heimdall v2.0", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.state.db = db
+    app.state.cfg = cfg
+
+    @app.get("/", response_class=HTMLResponse)
+    async def serve_index() -> HTMLResponse:
+        return HTMLResponse((WEB_DIR / "index.html").read_text(encoding="utf-8"))
+
+    @app.get("/manifest.json")
+    async def serve_manifest() -> FileResponse:
+        return FileResponse(WEB_DIR / "manifest.json", media_type="application/manifest+json")
+
+    @app.get("/sw.js")
+    async def serve_sw() -> FileResponse:
+        return FileResponse(WEB_DIR / "sw.js", media_type="application/javascript")
+
+    @app.get("/api/feed")
+    async def get_today_feed() -> dict[str, Any]:
+        return {
+            "date": date.today().isoformat(),
+            "ephemeral": True,
+            "items": db.list_today_items(),
+        }
+
+    @app.get("/api/drafts")
+    async def get_today_drafts() -> dict[str, Any]:
+        return {
+            "date": date.today().isoformat(),
+            "drafts": db.list_today_drafts(),
+        }
+
+    @app.patch("/api/drafts/{draft_id}")
+    async def patch_draft(draft_id: str, body: DraftUpdate) -> dict[str, Any]:
+        updated = db.update_draft(draft_id, content=body.content, status=body.status)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Draft not found for today")
+        return {"draft": updated}
+
+    @app.post("/api/drafts/{draft_id}/send")
+    async def send_draft(draft_id: str) -> dict[str, Any]:
+        drafts = [d for d in db.list_today_drafts() if d["id"] == draft_id]
+        if not drafts:
+            raise HTTPException(status_code=404, detail="Draft not found")
+        draft = drafts[0]
+        if draft["channel"] == "qq" and draft["target_id"]:
+            res = await send_onebot_reply(
+                onebot_http_url=cfg.onebot_http_url,
+                access_token=cfg.onebot_access_token,
+                target_id=draft["target_id"],
+                message=draft["content"],
+            )
+            if not res.get("ok"):
+                raise HTTPException(status_code=502, detail=res.get("error", "OneBot send failed"))
+            db.update_draft(draft_id, status="sent")
+            return {"ok": True, "mode": "onebot", "result": res}
+        db.update_draft(draft_id, status="copied")
+        return {"ok": True, "mode": "manual_copy"}
+
+    @app.post("/api/ingest")
+    async def api_ingest_json(body: IngestJSON) -> dict[str, Any]:
+        return await ingest_event(
+            text=body.text,
+            source=body.source,
+            sender=body.sender,
+            group_name=body.group_name,
+            target_id=body.target_id,
+            dedup_key=body.dedup_key,
+        )
+
+    @app.post("/api/ingest/upload")
+    async def api_ingest_upload(
+        text: str = Form(""),
+        source: str = Form("inbox"),
+        sender: str = Form(""),
+        group_name: str = Form(""),
+        file: UploadFile = File(...),
+    ) -> dict[str, Any]:
+        orig_name = Path(file.filename or "upload.bin").name
+        safe_name = f"{uuid.uuid4().hex[:8]}_{orig_name}"
+        dest = cfg.attachments_dir / safe_name
+        content = await file.read()
+        dest.write_bytes(content)
+        mime = file.content_type or mimetypes.guess_type(orig_name)[0] or "application/octet-stream"
+        summary_text = text.strip() or f"附带文件：{orig_name}"
+        return await ingest_event(
+            text=summary_text,
+            source=source,
+            sender=sender,
+            group_name=group_name,
+            attachments=[{"filename": orig_name, "stored_path": dest, "mime_type": mime}],
+        )
+
+    @app.post("/api/connectors/onebot")
+    async def onebot_webhook(request: Request) -> dict[str, Any]:
+        payload = await request.json()
+        parsed = parse_onebot_event(payload)
+        if not parsed:
+            return {"ignored": True}
+        atts = await download_onebot_media(parsed["media_urls"], cfg.attachments_dir)
+        res = await ingest_event(
+            text=parsed["text"],
+            source="qq",
+            sender=parsed["sender"],
+            group_name=parsed["group_name"],
+            target_id=parsed["target_id"],
+            dedup_key=parsed["dedup_key"],
+            attachments=atts,
+        )
+        return {"ok": True, "item_id": res["item"]["id"]}
+
+    @app.get("/api/attachments/{att_id}/download")
+    async def download_attachment(att_id: str) -> FileResponse:
+        att = db.get_attachment(att_id)
+        if not att:
+            raise HTTPException(status_code=404, detail="Attachment expired or not found")
+        p = Path(att["stored_path"])
+        if not p.is_file():
+            raise HTTPException(status_code=404, detail="Attachment file already purged")
+        return FileResponse(
+            path=p,
+            filename=att["filename"],
+            media_type=att["mime_type"],
+            headers={"Content-Disposition": f'attachment; filename="{att["filename"]}"'},
+        )
+
+    @app.post("/api/attachments/{att_id}/mark-saved")
+    async def mark_saved(att_id: str) -> dict[str, Any]:
+        db.mark_attachment_saved(att_id)
+        return {"ok": True}
+
+    @app.get("/api/bifrost")
+    async def get_bifrost() -> dict[str, Any]:
+        # Sync ~/Hub/.bifrost_state.json if CLI pack/save updated it
+        if cfg.bifrost_state_file.exists():
+            try:
+                st = json.loads(cfg.bifrost_state_file.read_text(encoding="utf-8"))
+                if st.get("date") == date.today().isoformat():
+                    db.update_bifrost_metrics(
+                        pack_set=int(st.get("gemini_pack_count", 0)),
+                        spec_updated_at=st.get("spec_updated_at"),
+                    )
+            except Exception:
+                pass
+
+        metrics = db.get_bifrost_metrics(default_limit=cfg.gemini_daily_limit)
+        gemini = await gatekeeper.tick()
+        ollama = await get_ollama_memory_status(cfg.ollama_base_url)
+        gravity = await _fetch_gravity_status(cfg.gravity_api_url)
+        free_gb = _system_free_memory_gb()
+
+        spec_mtime = metrics.get("spec_updated_at")
+        if not spec_mtime and cfg.spec_file.exists() and cfg.spec_file.stat().st_size > 0:
+            spec_mtime = datetime.fromtimestamp(cfg.spec_file.stat().st_mtime).isoformat(timespec="seconds")
+
+        ag_tag = "AG RUN" if gravity["antigravity_running"] else "AG IDLE"
+        gm_tag = (
+            f"GM OPEN {gemini['minutes_remaining']}m ({metrics['gemini_pack_count']}/{metrics['gemini_daily_limit']})"
+            if gemini["allowed"]
+            else f"GM LOCKED ({metrics['gemini_pack_count']}/{metrics['gemini_daily_limit']})"
+        )
+        qw_tag = f"QW {ollama['memory_gb']:.1f}G"
+        menubar_text = f"{gm_tag} · {ag_tag} · {qw_tag}"
+
+        return {
+            "date": date.today().isoformat(),
+            "menubar_text": menubar_text,
+            "gemini": {
+                **gemini,
+                "pack_count": metrics["gemini_pack_count"],
+                "daily_limit": metrics["gemini_daily_limit"],
+            },
+            "ollama": {
+                **ollama,
+                "model": cfg.ollama_model,
+                "system_free_gb": free_gb,
+            },
+            "gravity": {
+                **gravity,
+                "status_label": "正在运行反重力" if gravity["antigravity_running"] else "IDLE",
+                "ag_exec_count": metrics["ag_exec_count"],
+                "spec_updated_at": spec_mtime,
+            },
+            "listeners": {
+                "macos_notifications": nc_listener.status(),
+                "qq_onebot_url": cfg.onebot_http_url,
+            },
+        }
+
+    @app.post("/api/bifrost/pack-hit")
+    async def bifrost_pack_hit() -> dict[str, Any]:
+        return {"metrics": db.update_bifrost_metrics(pack_delta=1)}
+
+    @app.post("/api/bifrost/calibrate")
+    async def bifrost_calibrate(body: CalibrateBifrost) -> dict[str, Any]:
+        if body.reset:
+            m = db.update_bifrost_metrics(pack_set=0, daily_limit=body.gemini_daily_limit)
+        else:
+            m = db.update_bifrost_metrics(
+                pack_set=body.gemini_pack_count,
+                daily_limit=body.gemini_daily_limit,
+            )
+        return {"metrics": m}
+
+    @app.post("/api/bifrost/ollama/unload")
+    async def unload_ollama() -> dict[str, Any]:
+        try:
+            subprocess.run(
+                ["ollama", "stop", cfg.ollama_model],
+                capture_output=True,
+                text=True,
+                timeout=8.0,
+            )
+            return {"ok": True, "message": f"已卸载 {cfg.ollama_model} 释放内存"}
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+    @app.post("/api/purge")
+    async def manual_purge() -> dict[str, Any]:
+        return {"purged": db.purge_expired(purge_all=True)}
+
+    return app
+
+
+app = create_app()
