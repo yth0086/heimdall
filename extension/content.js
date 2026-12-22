@@ -5,6 +5,8 @@
   let wasGenerating = false;
   let settleTimer = null;
   let lastSavedHash = "";
+  let deepModeRequested = false;
+  let autoClickedPlan = false;
 
   function simpleHash(str) {
     let h = 0;
@@ -103,8 +105,38 @@
     }
   }
 
+  function checkDeepResearchTrigger() {
+    const editor = document.querySelector('rich-textarea [contenteditable="true"], textarea, div[role="textbox"]');
+    const inputText = editor ? (editor.innerText || editor.value || "").trim() : "";
+    if (inputText.startsWith("[DEEP]")) {
+      deepModeRequested = true;
+      autoClickedPlan = false;
+      // Click Deep Research chip/button if visible and not already active
+      const btns = Array.from(document.querySelectorAll("button, [role='button'], [role='menuitem']"));
+      const deepBtn = btns.find((b) => /deep research|深度研究/i.test(b.innerText || b.getAttribute("aria-label") || ""));
+      if (deepBtn && deepBtn.getAttribute("aria-pressed") !== "true") {
+        deepBtn.click();
+        setStatus("Heimdall · 已自动开启 Deep Research");
+      }
+    }
+
+    // Auto-confirm "Start research / 开始研究" plan button when Deep Research asks
+    if (deepModeRequested && !autoClickedPlan) {
+      const btns = Array.from(document.querySelectorAll("button"));
+      const startBtn = btns.find((b) =>
+        /^(start research|开始研究)$/i.test((b.innerText || "").trim()) && b.offsetParent !== null && !b.disabled
+      );
+      if (startBtn) {
+        autoClickedPlan = true;
+        startBtn.click();
+        setStatus("Heimdall · 已自动确认开始研究…");
+      }
+    }
+  }
+
   function tick() {
     createPill();
+    checkDeepResearchTrigger();
     const generating = isCurrentlyGenerating();
     if (generating) {
       wasGenerating = true;
