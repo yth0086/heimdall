@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Heimdall" />
+  <meta name="theme-color" content="#0A0A0B" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <title>Heimdall</title>
+  <style>
+    :root, [data-theme="dark"] {
+      --bg: #0A0A0B;
+      --surface: #111113;
+      --well: #18181B;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --ink-1: #EDEDEF;
+      --ink-2: #A0A0A8;
+      --ink-3: #64646D;
+      --inv-bg: #EDEDEF;
+      --inv-ink: #0A0A0B;
+      --mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+    }
+    [data-theme="light"] {
+      --bg: #F4F3EF;
+      --surface: #FAF9F6;
+      --well: #ECEAE3;
+      --border: rgba(15, 15, 18, 0.09);
+      --border-strong: rgba(15, 15, 18, 0.22);
+      --ink-1: #121214;
+      --ink-2: #5A5A62;
+      --ink-3: #888890;
+      --inv-bg: #121214;
+      --inv-ink: #FAF9F6;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      background: var(--bg);
+      color: var(--ink-1);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      min-height: 100dvh;
+      overscroll-behavior-y: contain;
+    }
+    .col {
+      max-width: 600px;
+      margin: 0 auto;
+      min-height: 100dvh;
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    }
+    @media (max-width: 620px) {
+      .col { border-left: none; border-right: none; }
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      padding-top: env(safe-area-inset-top, 0px);
+      background: color-mix(in srgb, var(--bg) 86%, transparent);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-bottom: 1px solid var(--border);
+      user-select: none;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 13px 18px;
+    }
+    .brand { display: flex; align-items: baseline; gap: 10px; }
+    .brand-title { font-family: var(--mono); font-size: 13px; font-weight: 600; letter-spacing: 0.22em; }
+    .brand-date { font-family: var(--mono); font-size: 11px; color: var(--ink-3); }
+    .top-actions { display: flex; align-items: center; gap: 8px; }
+    .btn-ghost {
+      appearance: none;
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--ink-2);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 6px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .btn-ghost:active { transform: scale(0.96); }
+    .section-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 18px;
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      color: var(--ink-3);
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      user-select: none;
+    }
+    .card {
+      padding: 20px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-3);
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .tag {
+      border: 1px solid var(--border-strong);
+      padding: 1px 6px;
+      border-radius: 4px;
+      color: var(--ink-2);
+      text-transform: uppercase;
+      font-size: 10px;
+    }
+    .deadline-pill {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--inv-bg);
+      color: var(--inv-ink);
+      font-weight: 500;
+    }
+    .card-title {
+      font-size: 17px;
+      font-weight: 600;
+      line-height: 1.45;
+      color: var(--ink-1);
+      letter-spacing: -0.01em;
+    }
+    .card-body {
+      font-size: 14.5px;
+      line-height: 1.72;
+      color: var(--ink-2);
+      white-space: pre-wrap;
+    }
+    .action-box {
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--ink-1);
+      padding: 9px 12px;
+      border-left: 2px solid var(--ink-1);
+      background: var(--surface);
+    }
+    .att-list { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+    .att-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 12px;
+      background: var(--well);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+    }
+    .att-name {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--ink-1);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .att-gate {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 12px;
+      background: var(--surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: 9px;
+      font-size: 13px;
+      color: var(--ink-2);
+    }
+    .card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .fb-btn {
+      appearance: none;
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--ink-3);
+      font-size: 11.5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .fb-btn:active { background: var(--well); color: var(--ink-1); }
+    .btn-primary {
+      appearance: none;
+      background: var(--inv-bg);
+      color: var(--inv-ink);
+      border: 1px solid var(--inv-bg);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 7px 13px;
+      border-radius: 8px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .btn-primary:active { opacity: 0.8; }
+    .btn-outline {
+      appearance: none;
+      background: transparent;
+      color: var(--ink-1);
+      border: 1px solid var(--border-strong);
+      font-size: 12.5px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .btn-outline:active { background: var(--well); }
+    .field {
+      width: 100%;
+      background: var(--well);
+      color: var(--ink-1);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+    }
+    .row-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .metric-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .metric-val { font-family: var(--mono); font-size: 22px; font-weight: 600; }
+    .mono-sub { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); line-height: 1.5; }
+    .empty {
+      padding: 72px 24px;
+      text-align: center;
+      color: var(--ink-3);
+      font-size: 13.5px;
+      font-family: var(--mono);
+      letter-spacing: 0.05em;
+      line-height: 1.8;
+    }
+    .bottom-nav {
+      position: fixed;
+      left: 50%;
+      bottom: 0;
+      transform: translateX(-50%);
+      width: 100%;
+      max-width: 600px;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      background: color-mix(in srgb, var(--bg) 90%, transparent);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-top: 1px solid var(--border);
+      z-index: 30;
+      user-select: none;
+    }
+    .nav-btn {
+      appearance: none;
+      background: transparent;
+      border: none;
+      color: var(--ink-3);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 14px 0 13px;
+      cursor: pointer;
+      letter-spacing: 0.06em;
+    }
+    .nav-btn.active { color: var(--ink-1); font-weight: 600; }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+      transform: translateX(-50%);
+      background: var(--inv-bg);
+      color: var(--inv-ink);
+      font-family: var(--mono);
+      font-size: 12px;
+      padding: 8px 16px;
+      border-radius: 999px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms ease;
+      z-index: 50;
+      white-space: nowrap;
+    }
+    .toast.show { opacity: 1; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="col">
+    <header>
+      <div class="topbar">
+        <div class="brand">
+          <span class="brand-title">HEIMDALL</span>
+          <span class="brand-date" id="today-date">--</span>
+        </div>
+        <div class="top-actions">
+          <button class="btn-ghost" id="refresh-btn">SYNC</button>
+          <button class="btn-ghost" id="theme-btn">◐</button>
+        </div>
+      </div>
+    </header>
+
+    <main id="view-feed"></main>
+    <main id="view-bifrost" class="hidden"></main>
+  </div>
+
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-tab="feed">事务简报</button>
+    <button class="nav-btn" data-tab="bifrost">Bifrost · 状态</button>
+  </nav>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let currentTab = "feed";
+
+    const savedTheme = localStorage.getItem("heimdall_theme") || "dark";
+    document.documentElement.setAttribute("data-theme", savedTheme);
+
+    function getApiBase() {
+      if (window.HeimdallAndroidBridge && typeof window.HeimdallAndroidBridge.getServerUrl === "function") {
+        const u = window.HeimdallAndroidBridge.getServerUrl();
+        if (u) return u.replace(/\/+$/, "");
+      }
+      return (localStorage.getItem("heimdall_api_base") || "").replace(/\/+$/, "");
+    }
+
+    function getToken() {
+      if (window.HeimdallAndroidBridge && typeof window.HeimdallAndroidBridge.getAccessToken === "function") {
+        const t = window.HeimdallAndroidBridge.getAccessToken();
+        if (t) return t;
+      }
+      return localStorage.getItem("heimdall_access_token") || "";
+    }
+
+    async function apiFetch(path, opts = {}) {
+      const headers = Object.assign({}, opts.headers || {});
+      const tok = getToken();
+      if (tok) headers["Authorization"] = "Bearer " + tok;
+      const res = await fetch(getApiBase() + path, Object.assign({ cache: "no-store" }, opts, { headers }));
+      if (res.status === 401) {
+        toast("需要远程访问口令，请在 Bifrost 页填入");
+        throw new Error("Unauthorized");
+      }
+      return res;
+    }
+
+    function toast(msg) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), 2000);
+    }
+
+    function esc(s) {
+      return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function fmtSize(n) {
+      if (!n) return "0 B";
+      if (n < 1024) return n + " B";
+      if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+      return (n / 1048576).toFixed(1) + " MB";
+    }
+
+    function toggleAttGroup(itemId) {
+      const box = $(`att-box-${itemId}`);
+      const gate = $(`att-gate-${itemId}`);
+      if (!box || !gate) return;
+      const hidden = box.classList.toggle("hidden");
+      gate.querySelector("button").textContent = hidden ? "展开查看附件" : "收起附件";
+    }
+
+    async function saveAttachment(attId, filename, downloadPath) {
+      const tok = getToken();
+      const fullUrl = getApiBase() + downloadPath + (tok ? `?token=${encodeURIComponent(tok)}` : "");
+      if (window.HeimdallAndroidBridge && typeof window.HeimdallAndroidBridge.downloadFile === "function") {
+        window.HeimdallAndroidBridge.downloadFile(fullUrl, filename);
+        apiFetch(`/api/attachments/${attId}/mark-saved`, { method: "POST" }).catch(() => {});
+        toast("已保存到手机下载目录");
+        return;
+      }
+      try {
+        const res = await apiFetch(downloadPath);
+        if (!res.ok) throw new Error("download failed");
+        const blob = await res.blob();
+        const file = new File([blob], filename, { type: blob.type || "application/octet-stream" });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: filename });
+        } else {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+        await apiFetch(`/api/attachments/${attId}/mark-saved`, { method: "POST" });
+        toast("已保存：" + filename);
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+        window.location.href = fullUrl;
+      }
+    }
+
+    async function sendFeedback(itemId, label) {
+      try {
+        await apiFetch(`/api/items/${itemId}/feedback`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ label })
+        });
+        toast(label === "noise" ? "已记为噪音并移除" : "已记为重要样本");
+        renderFeed();
+      } catch (e) {
+        toast("记录失败");
+      }
+    }
+
+    async function renderFeed() {
+      const root = $("view-feed");
+      try {
+        const res = await apiFetch("/api/feed");
+        const data = await res.json();
+        $("today-date").textContent = data.date;
+        const items = data.items || [];
+
+        if (!items.length) {
+          root.innerHTML = `<div class="section-bar"><span>QQ 事件简报 · 阅后即焚</span><span>23:59 自动清空</span></div><div class="empty">今日暂无需要你处理的 QQ 事件<br/>安静去做自己的事吧</div>`;
+          return;
+        }
+
+        const groups = [
+          ["high_priority", "需要处理"],
+          ["tech_learning", "学习 / 技术资料"],
+          ["archived", "仅知悉"],
+        ];
+        let html = `<div class="section-bar"><span>QQ 事件简报 · 按事件整合</span><span>23:59 物理清理</span></div>`;
+        for (const [key, label] of groups) {
+          const list = items.filter((i) => i.category === key);
+          if (!list.length) continue;
+          html += `<div class="section-bar"><span>${label}</span><span>${list.length} 件</span></div>`;
+          for (const item of list) {
+            const who = item.group_name || item.sender || "QQ";
+            const msgNote = item.msg_count > 1 ? ` · 整合 ${item.msg_count} 条` : "";
+            const deadlineHtml = item.deadline ? `<span class="deadline-pill">截止 ${esc(item.deadline)}</span>` : "";
+            const actionHtml = item.action_needed ? `<div class="action-box">待办：${esc(item.action_needed)}</div>` : "";
+            const attsList = item.attachments || [];
+            const attItemsHtml = attsList.map((a) => `
+              <div class="att-row">
+                <div class="att-name">${esc(a.filename)} · ${fmtSize(a.size_bytes)}</div>
+                <button class="btn-primary" onclick="saveAttachment('${esc(a.id)}','${esc(a.filename)}','${esc(a.download_url)}')">保存至文件</button>
+              </div>
+            `).join("");
+
+            let attSection = "";
+            if (attsList.length > 2) {
+              attSection = `
+                <div class="att-gate" id="att-gate-${esc(item.id)}">
+                  <span>本事件附带 ${attsList.length} 个文件（较多），是否展开查看？</span>
+                  <button class="btn-outline" onclick="toggleAttGroup('${esc(item.id)}')">展开查看附件</button>
+                </div>
+                <div class="att-list hidden" id="att-box-${esc(item.id)}">${attItemsHtml}</div>
+              `;
+            } else if (attsList.length > 0) {
+              attSection = `<div class="att-list">${attItemsHtml}</div>`;
+            }
+
+            html += `
+              <article class="card">
+                <div class="card-meta">
+                  <span><span class="tag">${esc(item.source)}</span> ${esc(who)}${esc(msgNote)}</span>
+                  <span>${deadlineHtml} ${esc((item.created_at || "").slice(11, 16))}</span>
+                </div>
+                <div class="card-title">${esc(item.title)}</div>
+                <div class="card-body">${esc(item.summary)}</div>
+                ${actionHtml}
+                ${attSection}
+                <div class="card-foot">
+                  <button class="fb-btn" onclick="sendFeedback('${esc(item.id)}','important')">有用</button>
+                  <button class="fb-btn" onclick="sendFeedback('${esc(item.id)}','noise')">噪音</button>
+                </div>
+              </article>
+            `;
+          }
+        }
+        root.innerHTML = html;
+      } catch (e) {
+        root.innerHTML = `<div class="empty">暂未连上 Heimdall 后端<br/>请点下方「Bifrost · 状态」检查远程节点地址</div>`;
+      }
+    }
+
+    async function renderBifrost() {
+      const root = $("view-bifrost");
+      const curBase = getApiBase();
+      const curTok = getToken();
+      const isAndroid = Boolean(window.HeimdallAndroidBridge);
+      let statusHtml = "";
+
+      try {
+        const res = await apiFetch("/api/bifrost");
+        const b = await res.json();
+        $("today-date").textContent = b.date;
+        const nc = b.listeners.macos_notifications;
+        statusHtml = `
+          <div class="section-bar"><span>BIFROST · LIVE</span><span>${esc(b.menubar_text)}</span></div>
+          <section class="card">
+            <div class="card-meta"><span>GEMINI WINDOW</span><span>${esc((b.gemini.schedule || []).join(" · "))}</span></div>
+            <div class="metric-row">
+              <div class="metric-val">${b.gemini.allowed ? "OPEN" : "LOCKED"}</div>
+              <div class="mono-sub">${b.gemini.allowed ? `剩余 ${b.gemini.minutes_remaining}m` : `下一窗 ${esc(b.gemini.next_window)}`}</div>
+            </div>
+            <div class="mono-sub">今日 pack 估算：${b.gemini.pack_count} / ${b.gemini.daily_limit}</div>
+          </section>
+          <section class="card">
+            <div class="card-meta"><span>OLLAMA (${esc(b.ollama.model)})</span><span>${b.ollama.online ? "ONLINE" : "OFFLINE"}</span></div>
+            <div class="metric-row">
+              <div class="metric-val">${b.ollama.memory_gb.toFixed(2)} GB</div>
+              <div class="mono-sub">Mac 可用内存 ${b.ollama.system_free_gb.toFixed(1)} GB</div>
+            </div>
+            <div class="row-actions">
+              <button class="btn-primary" onclick="unloadOllama()">卸载模型释放内存</button>
+            </div>
+          </section>
+          <section class="card">
+            <div class="card-meta"><span>QQ LISTENER（微信已关闭）</span><span>${nc.permission_ok ? "ACTIVE" : "STANDBY"}</span></div>
+            <div class="mono-sub">SPEC 更新：${esc(b.gravity.spec_updated_at || "尚未写入")}</div>
+            ${isAndroid ? `<div class="row-actions"><button class="btn-outline" onclick="window.HeimdallAndroidBridge.openNotificationSettings()">开启安卓系统通知监听权限</button></div>` : ""}
+          </section>
+        `;
+      } catch (e) {
+        statusHtml = `<div class="section-bar"><span>OFFLINE</span><span>请配置下方远程节点地址</span></div>`;
+      }
+
+      root.innerHTML = statusHtml + `
+        <section class="card">
+          <div class="card-meta"><span>远程连接设置（出门 4G/5G 访问）</span><span>Tailscale / 云节点</span></div>
+          <input class="field" id="cfg-base" placeholder="后端地址，如 https://your-node 或 http://100.x.x.x:8787（同域留空）" value="${esc(curBase)}" />
+          <input class="field" id="cfg-token" type="password" placeholder="远程访问口令（可选）" value="${esc(curTok)}" />
+          <div class="row-actions">
+            <button class="btn-primary" onclick="saveRemoteConfig()">保存连接设置</button>
+          </div>
+        </section>
+      `;
+    }
+
+    function saveRemoteConfig() {
+      const base = ($("cfg-base").value || "").trim().replace(/\/+$/, "");
+      const tok = ($("cfg-token").value || "").trim();
+      localStorage.setItem("heimdall_api_base", base);
+      localStorage.setItem("heimdall_access_token", tok);
+      if (window.HeimdallAndroidBridge && typeof window.HeimdallAndroidBridge.saveConfig === "function") {
+        window.HeimdallAndroidBridge.saveConfig(base, tok);
+      }
+      toast("连接配置已保存");
+      renderBifrost();
+    }
+
+    async function unloadOllama() {
+      const res = await apiFetch("/api/bifrost/ollama/unload", { method: "POST" });
+      toast(res.ok ? "已卸载模型释放内存" : "卸载失败");
+      renderBifrost();
+    }
+
+    async function refreshActive() {
+      if (currentTab === "feed") await renderFeed();
+      else await renderBifrost();
+    }
+
+    document.querySelectorAll(".nav-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        currentTab = btn.dataset.tab;
+        document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        ["feed", "bifrost"].forEach((t) => $(`view-${t}`).classList.toggle("hidden", t !== currentTab));
+        refreshActive();
+      });
+    });
+
+    $("theme-btn").addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("heimdall_theme", next);
+    });
+
+    $("refresh-btn").addEventListener("click", () => { refreshActive(); toast("已同步"); });
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    refreshActive();
+    setInterval(refreshActive, 8000);
+  </script>
+</body>
+</html>

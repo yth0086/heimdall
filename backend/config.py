@@ -63,6 +63,7 @@ class Settings:
     enable_macos_nc_listener: bool
     enable_attachments_watcher: bool
     enable_auto_drafts: bool
+    access_token: str
 
 
 def get_settings() -> Settings:
@@ -98,4 +99,5 @@ def get_settings() -> Settings:
         enable_macos_nc_listener=os.environ.get("ENABLE_MACOS_NC_LISTENER", "true").lower() == "true",
         enable_attachments_watcher=os.environ.get("ENABLE_ATTACHMENTS_WATCHER", "true").lower() == "true",
         enable_auto_drafts=os.environ.get("ENABLE_AUTO_DRAFTS", "false").lower() == "true",
+        access_token=os.environ.get("HEIMDALL_ACCESS_TOKEN", "").strip(),
     )

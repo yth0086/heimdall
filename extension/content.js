@@ -86,20 +86,18 @@
     setStatus("Heimdall · 正在存盘…");
     try {
       const title = (document.title || "").replace(/\s*[-–|]\s*Gemini.*$/i, "").trim();
-      const res = await fetch(ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title,
-          content,
-          kind: "auto",
-          url: window.location.href,
-        }),
+      const resp = await new Promise((resolve) => {
+        chrome.runtime.sendMessage(
+          {
+            type: "HEIMDALL_SAVE",
+            payload: { title, content, kind: "auto", url: window.location.href },
+          },
+          (r) => resolve(r || { ok: false, error: "no response" })
+        );
       });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      const data = await res.json();
+      if (!resp.ok) throw new Error(resp.error || "save failed");
       lastSavedHash = h;
-      setStatus(`Heimdall · 已存 ${data.filename.slice(0, 22)}`);
+      setStatus(`Heimdall · 已存 ${resp.data.filename.slice(0, 22)}`);
     } catch (e) {
       setStatus("Heimdall · 本地服务未连上");
     }

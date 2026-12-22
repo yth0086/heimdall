@@ -108,6 +108,7 @@ class TestFastAPIContract(unittest.TestCase):
                 enable_macos_nc_listener=False,
                 enable_attachments_watcher=False,
                 enable_auto_drafts=False,
+                access_token="",
             )
             app = create_app(cfg)
             client = TestClient(app)
@@ -132,6 +133,17 @@ class TestFastAPIContract(unittest.TestCase):
             dl = client.get(f"/api/attachments/{att_id}/download")
             self.assertEqual(dl.status_code, 200)
             self.assertIn("attachment;", dl.headers["content-disposition"])
+
+            # Feedback endpoint records fine-tuning dataset and removes noise cards
+            item_id = feed["items"][0]["id"]
+            fb_ok = client.post(f"/api/items/{item_id}/feedback", json={"label": "important"})
+            self.assertEqual(fb_ok.status_code, 200)
+            self.assertTrue((root / "training_data" / "feedback.jsonl").exists())
+
+            fb_noise = client.post(f"/api/items/{item_id}/feedback", json={"label": "noise"})
+            self.assertEqual(fb_noise.status_code, 200)
+            self.assertTrue(fb_noise.json()["removed"])
+            self.assertEqual(len(client.get("/api/feed").json()["items"]), 0)
 
             bifrost = client.get("/api/bifrost").json()
             self.assertIn("GM ", bifrost["menubar_text"])

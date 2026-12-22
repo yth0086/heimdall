@@ -106,6 +106,10 @@ class GeminiAutoSave(BaseModel):
     url: str = ""
 
 
+class FeedbackBody(BaseModel):
+    label: str  # "important" | "noise"
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or get_settings()
     db = HeimdallDB(cfg.db_path, cfg.attachments_dir, cfg.digest_file)
@@ -321,9 +325,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db = db
     app.state.cfg = cfg
 
+    @app.middleware("http")
+    async def optional_token_guard(request: Request, call_next):
+        if cfg.access_token and request.url.path.startswith("/api/"):
+            # Allow localhost extension & local scripts without forcing token
+            client_host = request.client.host if request.client else ""
+            if client_host not in ("127.0.0.1", "::1", "testclient"):
+                auth = request.headers.get("authorization", "")
+                q_tok = request.query_params.get("token", "")
+                if auth != f"Bearer {cfg.access_token}" and q_tok != cfg.access_token:
+                    from fastapi.responses import JSONResponse
+                    return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+        return await call_next(request)
+
     @app.get("/", response_class=HTMLResponse)
     async def serve_index() -> HTMLResponse:
         return HTMLResponse((WEB_DIR / "index.html").read_text(encoding="utf-8"))
+
+    @app.get("/icon.svg")
+    async def serve_icon() -> FileResponse:
+        return FileResponse(WEB_DIR / "icon.svg", media_type="image/svg+xml")
 
     @app.get("/manifest.json")
     async def serve_manifest() -> FileResponse:
@@ -612,6 +633,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return {"ok": True, "message": f"已卸载 {cfg.ollama_model} 释放内存"}
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc))
+
+    @app.post("/api/items/{item_id}/feedback")
+    async def item_feedback(item_id: str, body: FeedbackBody) -> dict[str, Any]:
+        if body.label not in ("important", "noise"):
+            raise HTTPException(status_code=400, detail="label must be 'important' or 'noise'")
+        items = db.list_today_items()
+        target = next((x for x in items if x["id"] == item_id), None)
+        if not target:
+            raise HTTPException(status_code=404, detail="Item not found")
+
+        train_dir = cfg.hub_dir / "training_data"
+        train_dir.mkdir(parents=True, exist_ok=True)
+        record = {
+            "recorded_at": datetime.now().isoformat(timespec="seconds"),
+            "label": body.label,
+            "source": target["source"],
+            "group_name": target["group_name"],
+            "sender": target["sender"],
+            "title": target["title"],
+            "summary": target["summary"],
+            "category": target["category"],
+            "deadline": target.get("deadline", ""),
+            "action_needed": target.get("action_needed", ""),
+        }
+        with (train_dir / "feedback.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+        if body.label == "noise":
+            with db._conn() as conn:
+                conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+            _rebuild_digest_md()
+
+        return {"ok": True, "label": body.label, "removed": body.label == "noise"}
 
     @app.post("/api/purge")
     async def manual_purge() -> dict[str, Any]:
